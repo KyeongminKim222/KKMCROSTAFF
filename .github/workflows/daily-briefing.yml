@@ -31,8 +31,13 @@ jobs:
     timeout-minutes: 90
 
     steps:
+      # Always check out the LATEST main (not the commit the run was queued on).
+      # A manual/backup run queued behind the scheduled run would otherwise read
+      # yesterday's briefing.json, pass the duplicate guard and email everyone again.
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
