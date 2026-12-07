@@ -299,6 +299,17 @@ function usesNonFormalKorean(text) {
     .some((s) => s.endsWith('다') && !s.endsWith('니다'));
 }
 const MD_LINK_RE = /\s*\(\[[^\]]*\]\([^)]*\)\)|\[([^\]]*)\]\((https?:[^)]*)\)/g;
+// HTML 엔티티(이중 인코딩 포함) 복원 — news-feeds.mjs 와 같은 규칙. 제목 최종 안전망.
+function decodeEntities(s) {
+  let t = String(s || '');
+  for (let i = 0; i < 3; i += 1) {
+    const n = t.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+      .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+    if (n === t) break; t = n;
+  }
+  return t;
+}
 const cleanText = (v) => typeof v === 'string'
   ? v.replace(MD_LINK_RE, (m, label) => (label ? label : '')).replace(/https?:\/\/\S+/g, '').replace(/[*#`_]{1,3}/g, '').replace(/\s{2,}/g, ' ').trim()
   : v;
@@ -511,7 +522,7 @@ function parseSourceMetadata(narrative) {
     if (!safeCanonical(url) || isLikelyListingUrl(url)) return;
     const key = canonicalUrlKey(url);
     if (out.some((o) => o.key === key)) return;
-    out.push({ key, url, title: String(item.title).trim(), published: normalizePublished(item.published || item.publish_date || item.date || '') });
+    out.push({ key, url, title: decodeEntities(String(item.title)).replace(/\s+/g, ' ').trim(), published: normalizePublished(item.published || item.publish_date || item.date || '') });
   };
   const block = text.match(/\[\[SOURCE_METADATA\]\]([\s\S]*?)\[\[\/SOURCE_METADATA\]\]/);
   if (block) { try { const parsed = JSON.parse(block[1].trim()); if (Array.isArray(parsed)) parsed.forEach(push); } catch {} }
@@ -1457,7 +1468,7 @@ function finalizeItem(c, draftItems, critical) {
   const item = found ? { ...found } : assembleItem(c);
   if (!found) console.log(`Assembled missing article from scoring output: ${c.title}`);
   // 입력값 강제: url/title/published/source_type/window/critical
-  item.title = c.title; item.url = c.url; item.published = c.published; item.source_type = c.source_type;
+  item.title = decodeEntities(c.title); item.url = c.url; item.published = c.published; item.source_type = c.source_type;
   item.window = windowOf(c); item.critical = critical;
   item.source_name = String(item.source_name || '').trim() || guessSourceName(c.url);
   item.entity = String(item.entity || '').trim() || c.entity || competitorOf(c.title) || '';

@@ -10,11 +10,20 @@ const NOISE = /\[사진\]|\[포토\]|\[영상\]|WKBL|KBL|프로농구|여자농�
 const OPINION = /^\s*\[(칼럼|사설|기자수첩|데스크|기고|독자|오피니언|논단|시론|포럼)|인터뷰\]|\[인터뷰/;
 const RISK = /연체|부실|NPL|충당금|PF|건전성|자본비율|BIS|CET1|NCR|K-ICS|킥스|지급여력|유동성|LCR|예대율|금리|환율|채권|국채|제재|과태료|과징금|기관경고|영업정지|횡령|금융사고|내부통제|해킹|정보유출|전산|사이버|감독|검사|규제|스트레스|대손|손실|리스크|위험|부도|디폴트|신용등급|가계부채|가계대출|기업대출|HUG|대출|환매|ELS|펀드|IFRS|해약|순익|순이익|영업이익|실적/;
 
-function cleanTitle(s) {
-  return String(s || '').replace(/<[^>]+>/g, '')
+function decodeEntitiesOnce(s) {
+  return s
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+}
+// 일부 언론 RSS(연합인포맥스 등)는 제목을 이중 인코딩(&amp;quot;)해 보낸다. 바뀌지 않을 때까지 최대 3회 디코딩.
+export function decodeEntities(s) {
+  let t = String(s || '');
+  for (let i = 0; i < 3; i += 1) { const n = decodeEntitiesOnce(t); if (n === t) break; t = n; }
+  return t;
+}
+function cleanTitle(s) {
+  return decodeEntities(String(s || '').replace(/<[^>]+>/g, '')).replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ').trim();
 }
 function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } }
