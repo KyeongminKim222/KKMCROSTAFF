@@ -17,6 +17,10 @@ on:
         description: 'Send only to the EMAIL_TO_TEST secret (owner test), not to the 28 recipients'
         type: boolean
         default: false
+      send_only:
+        description: 'Do not regenerate. Just email the briefing already committed for today (recovery when generation finished but mail never went out)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -51,12 +55,29 @@ jobs:
         id: dupguard
         env:
           FORCE_REGENERATE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_regenerate == true && '1' || '0' }}
+          SEND_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.send_only == true && '1' || '0' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           TODAY=$(TZ=Asia/Seoul date +%F)
+          HOUR=$(TZ=Asia/Seoul date +%H)
+          SENDONLY=false
           DOW=$(TZ=Asia/Seoul date +%u)
           SKIP=true
           HOLIDAY=$(node -e "const h=require('./config/kr_holidays.json'); console.log(h['$TODAY']||'')" 2>/dev/null || true)
-          if [ "$FORCE_REGENERATE" != "1" ] && [ "$DOW" -ge 6 ]; then
+          EXISTING_DATE=$(node -e "try{const b=require('./docs/briefing.json');console.log((b.meta&&b.meta.briefing_date)||'')}catch{console.log('')}")
+          if [ "$SEND_ONLY" = "1" ]; then
+            if [ "$EXISTING_DATE" = "$TODAY" ]; then
+              echo "send_only: emailing the existing $TODAY briefing without regenerating."
+              SENDONLY=true
+            else
+              echo "send_only requested but there is no $TODAY briefing (current: $EXISTING_DATE). Nothing sent."
+            fi
+          # GitHub's schedule trigger can fire hours early/late (seen 00:58 KST). Generating then and sleeping
+          # until 07:00 exceeds timeout-minutes, the job is cancelled, and the 07:00 run skips as duplicate -> no mail.
+          # Before 06:00 KST leave the day to the local 07:00 dispatch (and cro-autofix).
+          elif [ "$EVENT_NAME" = "schedule" ] && [ "$((10#$HOUR))" -lt 6 ]; then
+            echo "Scheduled run fired at ${HOUR}h KST (before 06:00). Skipping; the 07:00 dispatch will generate and send."
+          elif [ "$FORCE_REGENERATE" != "1" ] && [ "$DOW" -ge 6 ]; then
             echo "$TODAY is a weekend (KST). No briefing on Sat/Sun. Skipping."
           elif [ "$FORCE_REGENERATE" != "1" ] && [ -n "$HOLIDAY" ]; then
             echo "$TODAY is a Korean public holiday ($HOLIDAY). Skipping."
@@ -76,6 +97,7 @@ jobs:
             fi
           fi
           echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          echo "sendonly=$SENDONLY" >> "$GITHUB_OUTPUT"
 
       - name: Generate researched briefing
         if: steps.dupguard.outputs.skip != 'true'
@@ -134,7 +156,7 @@ jobs:
           fi
 
       - name: Send Gmail briefing email
-        if: ${{ steps.dupguard.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.send_email == true) }}
+        if: ${{ steps.dupguard.outputs.sendonly == 'true' || (steps.dupguard.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.send_email == true)) }}
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
