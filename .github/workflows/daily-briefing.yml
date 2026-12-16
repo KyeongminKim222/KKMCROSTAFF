@@ -1,8 +1,8 @@
 name: Daily CRO Staff Briefing
 
 on:
-  schedule:
-    - cron: '7 22 * * *'
+  # GitHub 'schedule' removed (12/16): it fired 5-18h late every day and on 12/16 caused a no-send.
+  # Daily trigger = local 07:00 task CROStaffDailyTrigger + cro-autofix fallback.
   workflow_dispatch:
     inputs:
       send_email:
