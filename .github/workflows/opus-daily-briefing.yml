@@ -1,4 +1,5 @@
 name: Opus Daily Briefing (28 recipients)
+run-name: "Opus Daily ${{ inputs.test_mode == true && 'TEST(owner)' || 'PROD(28)' }}"
 
 # 12/29 경민님 결정: 12/30부터 Opus(자비스, Claude 시트) 생성판을 28명에게 발송하고 GPT 생성(OpenAI 비용)은 중단.
 # 생성은 자비스 PC cron이 하고 main 의 docs/briefing.json(+history)을 push 한 뒤 이 워크플로를 실행한다.
@@ -47,8 +48,8 @@ jobs:
             echo "briefing_date=$DATE writer=$WRITER"
             if [ "$TEST_MODE" != "1" ]; then
               # 같은 날 28명 발송이 이미 성공했으면 중복 발송 금지
-              PREV=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "Opus Daily Briefing (28 recipients)" --status success --limit 10 --json databaseId,createdAt \
-                     -q "[.[] | select(.databaseId != ${GITHUB_RUN_ID})] | map(.createdAt) | .[]" || true)
+              PREV=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "Opus Daily Briefing (28 recipients)" --status success --limit 10 --json databaseId,createdAt,displayTitle \
+                     -q "[.[] | select(.databaseId != ${GITHUB_RUN_ID}) | select(.displayTitle | test(\"PROD\"))] | map(.createdAt) | .[]" || true)
               for c in $PREV; do
                 D=$(TZ=Asia/Seoul date -d "$c" +%F)
                 if [ "$D" = "$TODAY" ]; then echo "Already sent today by an earlier successful run. Not sending again."; SEND=false; fi
