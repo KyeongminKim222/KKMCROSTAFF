@@ -1,0 +1,53 @@
+name: Opus Test Briefing (owner only)
+
+# 자비스(Opus)가 만든 시험용 브리핑을 경민님 1명(EMAIL_TO_OPUS = 경민님 Gmail)에게만 보낸다.
+# 28명 발송·리포트·main 의 docs/briefing.json 은 건드리지 않는다.
+# 입력 JSON 은 opus-test 브랜치의 opus/briefing.json (main 과 분리).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opus-test-briefing
+  cancel-in-progress: true
+
+jobs:
+  send-owner-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main (send script + config)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Fetch Opus briefing from opus-test branch
+        run: |
+          git fetch --depth 1 origin opus-test
+          mkdir -p /tmp/opus
+          git show origin/opus-test:opus/briefing.json > /tmp/opus/briefing.json
+          # send-gmail.py 는 docs/briefing.json 을 읽으므로 작업 사본에만 덮어쓴다 (커밋·푸시 안 함)
+          cp /tmp/opus/briefing.json docs/briefing.json
+          python3 -c "import json;d=json.load(open('docs/briefing.json'));print('briefing_date',d['meta']['briefing_date'],'model',d['meta'].get('models'))"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Tag subject as Opus test
+        run: |
+          sed -i 's/return f"{edition_title_tag(ed)} {date} 일일 리스크 브리핑"/return f"[Opus 테스트] {edition_title_tag(ed)} {date} 일일 리스크 브리핑"/' scripts/send-gmail.py
+          grep -c "\[Opus 테스트\]" scripts/send-gmail.py
+
+      - name: Send to owner only (EMAIL_TO_OPUS = 경민님 Gmail)
+        env:
+          TEST_MODE: '1'
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          EMAIL_TO_TEST: ${{ secrets.EMAIL_TO_OPUS }}
+          EMAIL_TO: ''
+          REPORT_URL: ${{ vars.PAGES_BASE_URL || 'https://kyeongminkim222.github.io/KKMCROSTAFF/' }}
+        run: python scripts/send-gmail.py
