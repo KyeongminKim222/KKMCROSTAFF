@@ -1,0 +1,97 @@
+name: Opus Daily Briefing (28 recipients)
+
+# 12/29 경민님 결정: 12/30부터 Opus(자비스, Claude 시트) 생성판을 28명에게 발송하고 GPT 생성(OpenAI 비용)은 중단.
+# 생성은 자비스 PC cron이 하고 main 의 docs/briefing.json(+history)을 push 한 뒤 이 워크플로를 실행한다.
+# 이 워크플로는 LLM을 부르지 않는다 (OpenAI 키 없음). Pages 배포 확인 → 07:00 KST 대기 → 28명 발송만 한다.
+on:
+  workflow_dispatch:
+    inputs:
+      test_mode:
+        description: 'Send only to EMAIL_TO_OPUS (owner) instead of the 28 recipients'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-cro-staff-briefing
+  cancel-in-progress: false
+
+jobs:
+  deploy-check-and-email:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Guard (today's Opus briefing present, weekday, not holiday, not already sent)
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_MODE: ${{ inputs.test_mode == true && '1' || '0' }}
+        run: |
+          TODAY=$(TZ=Asia/Seoul date +%F)
+          DOW=$(TZ=Asia/Seoul date +%u)
+          HOLIDAY=$(node -e "const h=require('./config/kr_holidays.json'); console.log(h['$TODAY']||'')")
+          DATE=$(node -e "console.log(require('./docs/briefing.json').meta.briefing_date||'')")
+          WRITER=$(node -e "const m=require('./docs/briefing.json').meta;console.log(((m.models||{}).writing)||'')")
+          SEND=true
+          if [ "$DATE" != "$TODAY" ]; then echo "No briefing for $TODAY on main (current: $DATE). Not sending."; SEND=false
+          elif [ "$TEST_MODE" != "1" ] && [ "$DOW" -ge 6 ]; then echo "Weekend. Not sending."; SEND=false
+          elif [ "$TEST_MODE" != "1" ] && [ -n "$HOLIDAY" ]; then echo "Holiday ($HOLIDAY). Not sending."; SEND=false
+          else
+            echo "briefing_date=$DATE writer=$WRITER"
+            if [ "$TEST_MODE" != "1" ]; then
+              # 같은 날 28명 발송이 이미 성공했으면 중복 발송 금지
+              PREV=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "Opus Daily Briefing (28 recipients)" --status success --limit 10 --json databaseId,createdAt \
+                     -q "[.[] | select(.databaseId != ${GITHUB_RUN_ID})] | map(.createdAt) | .[]" || true)
+              for c in $PREV; do
+                D=$(TZ=Asia/Seoul date -d "$c" +%F)
+                if [ "$D" = "$TODAY" ]; then echo "Already sent today by an earlier successful run. Not sending again."; SEND=false; fi
+              done
+            fi
+          fi
+          echo "send=$SEND" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for GitHub Pages deploy
+        if: steps.guard.outputs.send == 'true'
+        env:
+          PAGES_BASE_URL: ${{ vars.PAGES_BASE_URL || 'https://kyeongminkim222.github.io/KKMCROSTAFF/' }}
+        run: |
+          EXPECTED_DATE=$(node -e "console.log(require('./docs/briefing.json').meta.briefing_date)")
+          PAGES_JSON_URL="${PAGES_BASE_URL%/}/briefing.json"
+          for attempt in $(seq 1 45); do
+            BODY=$(curl -fsS --max-time 20 -H 'Cache-Control: no-cache' "${PAGES_JSON_URL}?t=$(date +%s)" || true)
+            DEPLOYED_DATE=$(printf '%s' "$BODY" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log((JSON.parse(s).meta||{}).briefing_date||'')}catch{console.log('')}})")
+            if [ "$DEPLOYED_DATE" = "$EXPECTED_DATE" ]; then echo "Pages published $EXPECTED_DATE"; exit 0; fi
+            echo "Waiting for Pages ($attempt/45): expected=$EXPECTED_DATE published=$DEPLOYED_DATE"
+            sleep 20
+          done
+          echo "GitHub Pages did not publish the new briefing in time. Email not sent."
+          exit 1
+
+      - name: Wait until 07:00 KST
+        if: steps.guard.outputs.send == 'true' && inputs.test_mode != true
+        run: |
+          TARGET=$(TZ=Asia/Seoul date -d "$(TZ=Asia/Seoul date +%F) 07:00:00" +%s)
+          NOW=$(date +%s)
+          if [ "$NOW" -lt "$TARGET" ]; then echo "Waiting $((TARGET-NOW))s until 07:00 KST"; sleep $((TARGET-NOW)); else echo "After 07:00 KST. Sending now."; fi
+
+      - name: Send Gmail briefing email
+        if: steps.guard.outputs.send == 'true'
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          EMAIL_TO_BANK: ${{ secrets.EMAIL_TO_BANK }}
+          EMAIL_TO_CARD_CAPITAL: ${{ secrets.EMAIL_TO_CARD_CAPITAL }}
+          EMAIL_TO_INSURANCE: ${{ secrets.EMAIL_TO_INSURANCE }}
+          EMAIL_TO_SECURITIES_AM: ${{ secrets.EMAIL_TO_SECURITIES_AM }}
+          EMAIL_TO_TEST: ${{ secrets.EMAIL_TO_OPUS }}
+          TEST_MODE: ${{ inputs.test_mode == true && '1' || '0' }}
+          REPORT_URL: ${{ vars.PAGES_BASE_URL || 'https://kyeongminkim222.github.io/KKMCROSTAFF/' }}
+        run: python scripts/send-gmail.py --all-editions
